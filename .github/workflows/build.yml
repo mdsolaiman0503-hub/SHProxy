@@ -41,26 +41,28 @@ jobs:
             NDK_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -maxdepth 2 -name ndk-build 2>/dev/null | sort -V | tail -n 1 || true)
           fi
 
-          BUILT=0
-          if [ -n "$NDK_BIN" ]; then
-            git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev-src
-            "$NDK_BIN" -C /tmp/hev-src \
-              NDK_PROJECT_PATH=/tmp/hev-src \
-              APP_BUILD_SCRIPT=/tmp/hev-src/Android.mk \
-              APP_ABI="arm64-v8a armeabi-v7a x86_64" \
-              APP_PLATFORM=android-29 \
-              APP_CFLAGS="-DPKGNAME=hev/htproxy -DCLSNAME=TProxyService" \
-              NDK_LIBS_OUT="$PWD/app/src/main/jniLibs" \
-              NDK_OUT=/tmp/hev-obj \
-              -j"$(nproc)" && BUILT=1 || BUILT=0
+          rm -rf /tmp/hev-src /tmp/hev-obj
+          git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev-src
+
+          if [ -f /tmp/hev-src/src/hev-jni.c ]; then
+            sed -i 's|#define PKGNAME .*|#define PKGNAME hev/htproxy|g' /tmp/hev-src/src/hev-jni.c
+            sed -i 's|#define CLSNAME .*|#define CLSNAME TProxyService|g' /tmp/hev-src/src/hev-jni.c
           fi
 
-          if [ "$BUILT" -ne 1 ] || [ -z "$(find app/src/main/jniLibs -name 'libhev-socks5-tunnel.so' 2>/dev/null)" ]; then
-            AAR_URL=$(curl -sL https://api.github.com/repos/heiher/hev-socks5-tunnel/releases | jq -r '.[].assets[] | select(.name | endswith(".aar")) | .browser_download_url' | head -n 1)
-            curl -fL "$AAR_URL" -o /tmp/hev.aar
-            unzip -q -o /tmp/hev.aar "jni/*" -d /tmp/hev-aar
-            cp -r /tmp/hev-aar/jni/* app/src/main/jniLibs/
-          fi
+          "$NDK_BIN" -C /tmp/hev-src \
+            NDK_PROJECT_PATH=/tmp/hev-src \
+            APP_BUILD_SCRIPT=/tmp/hev-src/Android.mk \
+            APP_ABI="arm64-v8a armeabi-v7a x86_64" \
+            APP_PLATFORM=android-26 \
+            PKGNAME=hev/htproxy \
+            CLSNAME=TProxyService \
+            NDK_LIBS_OUT="$PWD/app/src/main/jniLibs" \
+            NDK_OUT=/tmp/hev-obj \
+            -j"$(nproc)"
+
+          SO_ARM64="app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
+          test -f "$SO_ARM64"
+          nm -D "$SO_ARM64" | grep -q "JNI_OnLoad" || { echo "JNI_OnLoad missing"; exit 1; }
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -72,12 +74,11 @@ jobs:
         run: |
           gradle assembleDebug --no-daemon --stacktrace
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/SH-PROXY-3D.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/SH PROXY.apk"
 
       - name: Upload SH PROXY APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SH-PROXY-3D-APK
-          path: SHProxy/dist/SH-PROXY-3D.apk
+          name: SH-PROXY-APK
+          path: SHProxy/dist/SH PROXY.apk
           retention-days: 30
-          
