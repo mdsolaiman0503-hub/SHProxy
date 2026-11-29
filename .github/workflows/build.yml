@@ -27,42 +27,49 @@ jobs:
           ZIP_FILE=$(ls -1 *.zip | head -n 1)
           unzip -q -o "$ZIP_FILE"
 
-      - name: Build native hev-socks5-tunnel JNI libraries
+      - name: Prepare official tested libhev-socks5-tunnel.so
         working-directory: SHProxy
         run: |
           set -e
           mkdir -p app/src/main/jniLibs
-          NDK_BIN=""
-          if [ -n "$ANDROID_NDK_LATEST_HOME" ] && [ -x "$ANDROID_NDK_LATEST_HOME/ndk-build" ]; then
-            NDK_BIN="$ANDROID_NDK_LATEST_HOME/ndk-build"
-          elif [ -n "$ANDROID_NDK_HOME" ] && [ -x "$ANDROID_NDK_HOME/ndk-build" ]; then
-            NDK_BIN="$ANDROID_NDK_HOME/ndk-build"
-          else
-            NDK_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -maxdepth 2 -name ndk-build 2>/dev/null | sort -V | tail -n 1 || true)
+          rm -rf /tmp/tproxy-apk /tmp/tproxy.apk
+          APK_URL=$(curl -sL https://api.github.com/repos/heiher/hev-socks5-tproxy/releases/latest \
+            | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' \
+            | grep -E "universal|arm64" | head -n 1 || true)
+          if [ -z "$APK_URL" ] || [ "$APK_URL" = "null" ]; then
+            APK_URL=$(curl -sL https://api.github.com/repos/heiher/hev-socks5-tproxy/releases \
+              | jq -r '.[].assets[] | select(.name | endswith(".apk")) | .browser_download_url' \
+              | head -n 1 || true)
           fi
 
-          rm -rf /tmp/hev-src /tmp/hev-obj
-          git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev-src
-
-          if [ -f /tmp/hev-src/src/hev-jni.c ]; then
-            sed -i 's|#define PKGNAME .*|#define PKGNAME hev/htproxy|g' /tmp/hev-src/src/hev-jni.c
-            sed -i 's|#define CLSNAME .*|#define CLSNAME TProxyService|g' /tmp/hev-src/src/hev-jni.c
+          GOT_SO=0
+          if [ -n "$APK_URL" ] && [ "$APK_URL" != "null" ]; then
+            if curl -fL "$APK_URL" -o /tmp/tproxy.apk; then
+              unzip -q -o /tmp/tproxy.apk "lib/*/libhev-socks5-tunnel.so" -d /tmp/tproxy-apk || true
+              if [ -d /tmp/tproxy-apk/lib ]; then
+                cp -r /tmp/tproxy-apk/lib/* app/src/main/jniLibs/
+                if [ -f app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so ]; then
+                  GOT_SO=1
+                fi
+              fi
+            fi
           fi
 
-          "$NDK_BIN" -C /tmp/hev-src \
-            NDK_PROJECT_PATH=/tmp/hev-src \
-            APP_BUILD_SCRIPT=/tmp/hev-src/Android.mk \
-            APP_ABI="arm64-v8a armeabi-v7a x86_64" \
-            APP_PLATFORM=android-26 \
-            PKGNAME=hev/htproxy \
-            CLSNAME=TProxyService \
-            NDK_LIBS_OUT="$PWD/app/src/main/jniLibs" \
-            NDK_OUT=/tmp/hev-obj \
-            -j"$(nproc)"
+          if [ "$GOT_SO" -ne 1 ]; then
+            NDK_BIN="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/ndk-build"
+            if [ ! -x "$NDK_BIN" ]; then
+              NDK_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -maxdepth 2 -name ndk-build 2>/dev/null | sort -V | tail -n 1)
+            fi
+            rm -rf /tmp/tproxy-src /tmp/tproxy-obj
+            git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tproxy.git /tmp/tproxy-src
+            "$NDK_BIN" -C /tmp/tproxy-src/app/src/main \
+              NDK_LIBS_OUT="$PWD/app/src/main/jniLibs" \
+              NDK_OUT=/tmp/tproxy-obj \
+              -j"$(nproc)"
+          fi
 
-          SO_ARM64="app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
-          test -f "$SO_ARM64"
-          nm -D "$SO_ARM64" | grep -q "JNI_OnLoad" || { echo "JNI_OnLoad missing"; exit 1; }
+          test -f app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so
+          nm -D app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so | grep -q "JNI_OnLoad"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
