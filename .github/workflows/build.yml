@@ -1,4 +1,4 @@
-name: Build SH PROXY
+name: Build SH PROXY User & Admin APKs
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  build-apk:
+  build-apks:
     runs-on: ubuntu-latest
 
     steps:
@@ -22,31 +22,38 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Unzip SH PROXY project
+      - name: Extract uploaded ZIP files
         run: |
-          ZIP_FILE=$(ls -1t *.zip | head -n 1)
-          echo "Extracting: $ZIP_FILE"
-          rm -rf SHProxy
-          unzip -q -o "$ZIP_FILE"
-          test -f SHProxy/app/build.gradle.kts
+          shopt -s nullglob
+          for z in *.zip; do
+            echo "Extracting: $z"
+            unzip -q -o "$z"
+          done
+          mkdir -p dist
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
+      - name: Build SH PROXY User APK
+        if: hashFiles('SHProxy/app/build.gradle.kts') != ''
         working-directory: SHProxy
         run: |
           gradle assembleDebug --no-daemon --stacktrace
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/SH PROXY.apk"
-          ls -lh "dist/SH PROXY.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "../dist/SH PROXY.apk"
 
-      - name: Upload SH PROXY APK Artifact
+      - name: Build SH PROXY Admin APK
+        if: hashFiles('SHProxyAdmin/app/build.gradle.kts') != ''
+        working-directory: SHProxyAdmin
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "../dist/SH PROXY Admin.apk"
+
+      - name: Upload Built APKs
         uses: actions/upload-artifact@v4
         with:
-          name: SH-PROXY-APK
-          path: SHProxy/dist/SH PROXY.apk
+          name: SH-PROXY-User-and-Admin-APKs
+          path: dist/*.apk
           retention-days: 30
           
